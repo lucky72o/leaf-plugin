@@ -190,8 +190,9 @@ export async function start(docPath, id, { owner = 'claude', abortAfter } = {}) 
     if (comments && comments.status === 'submitted') {
       const list = commentsOfRound(comments, review.round);
       if (list.length === 0) {
+        const approvalNote = approvalNoteOf(comments, list);
         const ended = endUnderLock(p, review.reviewId, abortAfter);
-        return { action: 'approved', reviewId: review.reviewId, round: review.round, ended };
+        return { action: 'approved', reviewId: review.reviewId, round: review.round, ended, ...(approvalNote !== undefined && { approvalNote }) };
       }
       return { action: 'needs-replies', reviewId: review.reviewId, round: review.round, owner: review.owner,
                comments: list, submittedTextHash: comments.submittedTextHash,
@@ -358,6 +359,13 @@ export async function publish(docPath, id, round, { expect, abortAfter } = {}) {
   });
 }
 
+// The reviewer's note on an approval (a submitted round with no comments), as Leaf
+// stored it; undefined when there is none, it is blank, or the round has comments.
+function approvalNoteOf(comments, list) {
+  const note = comments && comments.approvalNote;
+  return list.length === 0 && typeof note === 'string' && note.trim() ? note : undefined;
+}
+
 export async function wait(docPath, id, round, { timeoutMs = 4 * 60 * 60 * 1000, intervalMs = 1000 } = {}) {
   const p = paths(docPath);
   round = Number(round);
@@ -368,8 +376,10 @@ export async function wait(docPath, id, round, { timeoutMs = 4 * 60 * 60 * 1000,
     const comments = roundComments(readJSON(p.comments), review);
     if (comments && comments.status === 'submitted' && review.round === round) {
       const list = commentsOfRound(comments, round);
+      const approvalNote = approvalNoteOf(comments, list);
       return { code: 0, status: 'submitted', count: list.length, submittedTextHash: comments.submittedTextHash, comments: list,
-               markdown: renderComments({ comments: list, round, fileName: displayName(p.document), reviewId: id }) };
+               markdown: renderComments({ comments: list, round, fileName: displayName(p.document), reviewId: id }),
+               ...(approvalNote !== undefined && { approvalNote }) };
     }
     if (Date.now() >= deadline) return { code: 2, status: 'timeout' };
     await sleep(intervalMs);

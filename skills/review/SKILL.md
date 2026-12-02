@@ -9,7 +9,8 @@ The user reviews a markdown file in Leaf and their comments come back to this se
 as files in `.leaf/` beside the document. You revise a staged copy, write one reply per
 comment, and publish; Leaf shows the revision with the changes highlighted. The loop
 runs until they approve (submit with no comments), click End review in Leaf, or run
-`/leaf:review done <path>`.
+`/leaf:review done <path>`. An approval may carry a note (`approvalNote`): an
+instruction from the user for what comes next.
 
 Script: `${CLAUDE_PLUGIN_ROOT}/skills/review/leaf-review.mjs` (Node, no dependencies). Every
 subcommand prints one JSON line on stdout. Run it with `node`.
@@ -36,7 +37,9 @@ Rules that never bend:
    - `refused` (exit 4): show the message with the id, round and owner, and stop.
    - `changed` (exit 8): a publish was interrupted and the file changed since. Handle it
      exactly like `changed` from `publish` in step 6 (the staged copy is still there).
-   - `approved`: say "no remarks, approved" and stop.
+   - `approved`: with no `approvalNote`, say "no remarks, approved" and stop. With one,
+     say "approved, with a note:" and the note, then follow the note as an instruction
+     from the user in this session.
    - `needs-replies`: go to step 5 with the printed `markdown`, `round` and `submittedTextHash`.
    - `new` or `resume`: continue.
 3. Open the file in Leaf in the foreground: `open -a Leaf <path>`. The user asked for
@@ -50,7 +53,9 @@ Rules that never bend:
    `node "${CLAUDE_PLUGIN_ROOT}/skills/review/leaf-review.mjs" restore <path> <id> <archive>`
    with the `archive` path from the entry; the comments appear in Leaf as drafts of the
    current round with new ids. On no, leave the archive alone and say nothing more.
-   - Exit 0 with `count` 0: say "no remarks, approved", run `done <path> <id>`, stop.
+   - Exit 0 with `count` 0: run `done <path> <id>`. With no `approvalNote`, say "no
+     remarks, approved" and stop. With one, say "approved, with a note:" and the note,
+     then follow the note as an instruction from the user in this session.
    - Exit 0 with comments: go to step 5.
    - Exit 2: say the wait timed out (4 hours) and that `/leaf:review <path>` resumes it. Stop.
    - Exit 3: say the review was ended in Leaf. Stop.
@@ -85,4 +90,4 @@ is harmless when nothing is active.
 ## Reporting style
 
 One line per event: review open, comments received (then one line per comment),
-revision published, approved. No summaries of the protocol.
+revision published, approved (with the note, if any). No summaries of the protocol.

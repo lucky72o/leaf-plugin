@@ -18,10 +18,12 @@ function makeDoc(text = TEXT) {
 }
 
 // Writes the comments file the way Leaf does for a round.
-function leafComments(doc, id, round, { status = 'draft', comments = [], enteredRounds = [round], submittedTextHash = null } = {}) {
+function leafComments(doc, id, round, { status = 'draft', comments = [], enteredRounds = [round], submittedTextHash = null, approvalNote } = {}) {
   const p = paths(doc);
   fs.mkdirSync(p.folder, { recursive: true });
-  writeJSONAtomic(p.comments, { version: 1, reviewId: id, file: doc, round, status, submittedAt: status === 'submitted' ? 't' : null, submittedTextHash, enteredRounds, comments });
+  const file = { version: 1, reviewId: id, file: doc, round, status, submittedAt: status === 'submitted' ? 't' : null, submittedTextHash, enteredRounds, comments };
+  if (approvalNote !== undefined) file.approvalNote = approvalNote;
+  writeJSONAtomic(p.comments, file);
 }
 
 const comment = (id, round, text = 'note') => ({ id, round, kind: 'general', text });
@@ -573,4 +575,59 @@ test('restore is refused on a submitted round, a wrong id, or a missing archive'
   assert.equal((await restore(doc, 'other', file)).result, 'refused');
   assert.equal((await restore(doc, id, file + '.missing')).result, 'refused');
   assert.ok(fs.existsSync(file));
+});
+
+// ---- Approval note ------------------------------------------------------------------
+
+const NOTE = 'Use docs/api.md.\nSecond "line" café';
+
+test('submitted zero comments with a note is approved and carries the note', async () => {
+  const doc = makeDoc();
+  const id = await started(doc);
+  leafComments(doc, id, 1, { status: 'submitted', comments: [], submittedTextHash: hashFile(doc), approvalNote: NOTE });
+  const r = await start(doc, id, { owner: 'test' });
+  assert.equal(r.action, 'approved');
+  assert.equal(r.approvalNote, NOTE);
+  const p = paths(doc);
+  assert.ok(!fs.existsSync(p.review));
+  assert.ok(fs.existsSync(p.archive(id, 0)));
+});
+
+test('wait returns the approval note on a zero-comment submit', async () => {
+  const doc = makeDoc();
+  const id = await started(doc);
+  leafComments(doc, id, 1, { status: 'submitted', comments: [], submittedTextHash: hashFile(doc), approvalNote: NOTE });
+  const r = await wait(doc, id, 1, { timeoutMs: 2000, intervalMs: 50 });
+  assert.equal(r.code, 0);
+  assert.equal(r.count, 0);
+  assert.equal(r.approvalNote, NOTE);
+});
+
+test('wait omits approvalNote when absent', async () => {
+  const doc = makeDoc();
+  const id = await started(doc);
+  leafComments(doc, id, 1, { status: 'submitted', comments: [], submittedTextHash: hashFile(doc) });
+  const r = await wait(doc, id, 1, { timeoutMs: 2000, intervalMs: 50 });
+  assert.equal(r.count, 0);
+  assert.ok(!('approvalNote' in r));
+});
+
+test('wait omits a blank approvalNote', async () => {
+  const doc = makeDoc();
+  const id = await started(doc);
+  leafComments(doc, id, 1, { status: 'submitted', comments: [], submittedTextHash: hashFile(doc), approvalNote: '  ' });
+  const r = await wait(doc, id, 1, { timeoutMs: 2000, intervalMs: 50 });
+  assert.ok(!('approvalNote' in r));
+});
+
+test('approval note is ignored when the round has comments', async () => {
+  const doc = makeDoc();
+  const id = await started(doc);
+  leafComments(doc, id, 1, { status: 'submitted', comments: [comment('c1', 1)], submittedTextHash: hashFile(doc), approvalNote: 'x' });
+  const w = await wait(doc, id, 1, { timeoutMs: 2000, intervalMs: 50 });
+  assert.equal(w.count, 1);
+  assert.ok(!('approvalNote' in w));
+  const r = await start(doc, id, { owner: 'test' });
+  assert.equal(r.action, 'needs-replies');
+  assert.ok(!('approvalNote' in r));
 });
